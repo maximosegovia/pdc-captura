@@ -1,0 +1,444 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Prueba de concepto — Captura en segundo plano (DD02)</title>
+<style>
+  :root { --fg:#1d2733; --muted:#5b6b7c; --line:#d5dde6; --ok:#2e7d32; --warn:#b26a00; --bad:#c62828; --accent:#24466e; }
+  * { box-sizing:border-box; }
+  body { font-family:-apple-system, "Segoe UI", Roboto, Arial, sans-serif; color:var(--fg); margin:0; padding:16px; max-width:760px; margin-inline:auto; line-height:1.4; }
+  h1 { font-size:1.25rem; margin:0 0 4px; color:var(--accent); }
+  h2 { font-size:1.05rem; margin:20px 0 8px; color:var(--accent); }
+  p.sub { margin:0 0 12px; color:var(--muted); font-size:.9rem; }
+  fieldset { border:1px solid var(--line); border-radius:8px; padding:12px; margin:0 0 12px; }
+  legend { font-weight:600; padding:0 4px; }
+  label { display:block; font-size:.85rem; color:var(--muted); margin-top:8px; }
+  input[type=text], select, textarea { width:100%; padding:8px; font-size:1rem; border:1px solid var(--line); border-radius:6px; }
+  .row { display:flex; gap:8px; flex-wrap:wrap; }
+  .row > div { flex:1 1 160px; }
+  button { font-size:1rem; padding:10px 14px; border-radius:6px; border:1px solid var(--accent); background:var(--accent); color:#fff; margin:6px 6px 0 0; }
+  button.sec { background:#fff; color:var(--accent); }
+  button:disabled { opacity:.4; }
+  .status { font-family:ui-monospace, Menlo, Consolas, monospace; font-size:.85rem; background:#f4f7fa; border-radius:6px; padding:10px; white-space:pre-wrap; }
+  table { border-collapse:collapse; width:100%; font-size:.85rem; }
+  td, th { border:1px solid var(--line); padding:6px; text-align:left; vertical-align:top; }
+  th { background:#f4f7fa; width:45%; }
+  .ok { color:var(--ok); font-weight:600; } .warn { color:var(--warn); font-weight:600; } .bad { color:var(--bad); font-weight:600; }
+  .banner { border:1px solid var(--warn); background:#fff6e5; padding:10px; border-radius:6px; margin-bottom:12px; }
+  .hidden { display:none; }
+  #log { max-height:220px; overflow:auto; }
+</style>
+</head>
+<body>
+<h1>Prueba de concepto — Captura en segundo plano</h1>
+<p class="sub">Proyecto Integrador FI-UFASTA (Messina, Segovia) · T04-12-02 · DD02. Ver el documento «Protocolo de la prueba de concepto de captura en segundo plano».</p>
+
+<div id="recovered" class="banner hidden"></div>
+
+<fieldset>
+  <legend>Datos de la ejecución</legend>
+  <div class="row">
+    <div><label for="ejecutor">Ejecutor</label><input id="ejecutor" type="text" placeholder="Nico, Maxi o externo"></div>
+    <div><label for="plataforma">Plataforma</label>
+      <select id="plataforma">
+        <option value="">— elegir —</option>
+        <option>P1 · iOS · Safari</option>
+        <option>P2 · Android · Chrome</option>
+        <option>P3 · Windows · Chrome</option>
+        <option>P4 · Windows · Edge</option>
+        <option>P5 · macOS · Safari</option>
+        <option>P6 · macOS · Chrome</option>
+        <option>N1 · iOS · Chrome</option>
+        <option>N2 · iOS · Safari instalada en la pantalla de inicio</option>
+        <option>N3 · Android · otro navegador</option>
+      </select></div>
+    <div><label for="escenario">Escenario</label>
+      <select id="escenario">
+        <option value="">— elegir —</option>
+        <option>E1 · Pantalla apagada</option>
+        <option>E2 · Otra aplicación en primer plano</option>
+        <option>E3 · Otra pestaña</option>
+        <option>E4 · Ventana minimizada u otro escritorio</option>
+        <option>E5 · Llamada entrante</option>
+        <option>E6 · Duración prolongada (25 min)</option>
+      </select></div>
+  </div>
+  <label for="dispositivo">Dispositivo, sistema operativo y versión del navegador</label>
+  <input id="dispositivo" type="text" placeholder="Ej.: iPhone 13, iOS 26.1, Safari 26.1">
+  <label><input id="autorec" type="checkbox" checked> Recuperación automática al volver a la página (restricción de diseño 3)</label>
+</fieldset>
+
+<div>
+  <button id="btnStart">Iniciar captura</button>
+  <button id="btnStop" disabled>Finalizar</button>
+  <button id="btnRef" class="sec">Emitir señal de referencia</button>
+</div>
+
+<h2>Estado</h2>
+<div id="status" class="status">Sin iniciar.</div>
+
+<h2>Resultado</h2>
+<div id="result"><p class="sub">Aparece al finalizar. Transcribir los valores a la planilla de resultados.</p></div>
+<div>
+  <button id="btnJson" class="sec" disabled>Descargar registro (JSON)</button>
+  <button id="btnCsv" class="sec" disabled>Descargar eventos (CSV)</button>
+  <button id="btnAudio" class="sec" disabled>Descargar audio</button>
+</div>
+
+<h2>Eventos</h2>
+<div id="log" class="status"></div>
+
+<script>
+"use strict";
+// ---------- Parámetros de la prueba (protocolo, sección 7) ----------
+const TIMESLICE_MS = 1000;       // fragmentos de 1 s
+const TICK_MS = 1000;            // temporizador de control (aproximación a RF11/RF12)
+const GAP_S = 2;                 // umbral de hueco / silencio / demora
+const SILENCE_RATIO = 0.15;      // ventana silenciosa: RMS < 15 % del percentil 90
+const ANALYSIS_RATE = 8000;      // frecuencia de muestreo para el análisis
+const LS_KEY = "pdc-dd02-sesion";
+
+const $ = id => document.getElementById(id);
+const now = () => Date.now();
+const iso = t => new Date(t).toISOString();
+
+let S = null;        // sesión en curso
+let refCtx = null;   // señal de referencia
+
+// ---------- Registro ----------
+function logEvent(tipo, detalle) {
+  if (!S) return;
+  const e = { t: now(), tipo, detalle: detalle || "", visible: document.visibilityState };
+  S.eventos.push(e);
+  const line = `${new Date(e.t).toLocaleTimeString()}  ${tipo}${e.detalle ? " — " + e.detalle : ""}`;
+  const div = $("log"); div.textContent = line + "\n" + div.textContent;
+  persist();
+}
+function persist() {
+  if (!S) return;
+  try {
+    const copia = Object.assign({}, S, { segmentos: S.segmentos.map(s => ({ inicio: s.inicio, fin: s.fin, mime: s.mime, fragmentos: s.fragmentos.length, bytes: s.bytes })) });
+    delete copia.stream; delete copia.recorder; delete copia.tickId;
+    localStorage.setItem(LS_KEY, JSON.stringify(copia));
+  } catch (err) { /* almacenamiento no disponible: se sigue sin persistir */ }
+}
+
+// ---------- Sesión no finalizada (página descartada o recargada) ----------
+(function checkRecovered() {
+  let prev = null;
+  try { prev = JSON.parse(localStorage.getItem(LS_KEY) || "null"); } catch (err) {}
+  if (prev && prev.estado === "grabando") {
+    const b = $("recovered");
+    b.classList.remove("hidden");
+    b.innerHTML = `<b>Sesión perdida:</b> se encontró una captura iniciada el ${new Date(prev.inicio).toLocaleString()} (${prev.meta.plataforma || "sin plataforma"}, ${prev.meta.escenario || "sin escenario"}) que no se finalizó. La página fue recargada o descartada por el sistema durante la prueba. Registrar «Sesión perdida = Sí». <br><button id="btnPrev" class="sec">Descargar su registro</button> <button id="btnPrevDel" class="sec">Descartar</button>`;
+    $("btnPrev").onclick = () => download(`pdc-sesion-perdida-${prev.inicio}.json`, JSON.stringify(prev, null, 2), "application/json");
+    $("btnPrevDel").onclick = () => { try { localStorage.removeItem(LS_KEY); } catch (err) {} b.classList.add("hidden"); };
+  }
+})();
+
+// ---------- Plataforma ----------
+function entorno() {
+  const standalone = (window.matchMedia && window.matchMedia("(display-mode: standalone)").matches) || window.navigator.standalone === true;
+  return { userAgent: navigator.userAgent, standalone, contextoSeguro: window.isSecureContext,
+           mediaRecorder: typeof MediaRecorder !== "undefined" };
+}
+function elegirMime() {
+  const c = ["audio/webm;codecs=opus", "audio/mp4", "audio/webm", "audio/ogg;codecs=opus"];
+  for (const m of c) { try { if (MediaRecorder.isTypeSupported(m)) return m; } catch (err) {} }
+  return "";
+}
+
+// ---------- Captura ----------
+async function abrirSegmento(motivo) {
+  const stream = await navigator.mediaDevices.getUserMedia({
+    audio: { echoCancellation: false, noiseSuppression: false, autoGainControl: false }
+  });
+  const track = stream.getAudioTracks()[0];
+  const mime = elegirMime();
+  const rec = mime ? new MediaRecorder(stream, { mimeType: mime }) : new MediaRecorder(stream);
+  const seg = { inicio: now(), fin: null, mime: rec.mimeType || mime || "desconocido", fragmentos: [], bytes: 0, ultimo: null };
+  S.segmentos.push(seg);
+  S.stream = stream; S.recorder = rec;
+
+  track.onmute   = () => { S.interrupcion = true; logEvent("pista silenciada", "mute"); };
+  track.onunmute = () => logEvent("pista reactivada", "unmute");
+  track.onended  = () => { S.interrupcion = true; logEvent("pista finalizada", "ended"); };
+
+  rec.ondataavailable = ev => {
+    const t = now();
+    if (seg.ultimo !== null) {
+      const d = (t - seg.ultimo) / 1000;
+      if (d > GAP_S) { S.huecosFragmentos++; logEvent("hueco entre fragmentos", d.toFixed(1) + " s"); }
+    }
+    seg.ultimo = t;
+    if (ev.data && ev.data.size > 0) { seg.fragmentos.push(ev.data); seg.bytes += ev.data.size; }
+    else { S.fragmentosVacios++; }
+  };
+  rec.onerror = ev => { S.interrupcion = true; logEvent("error del grabador", (ev.error && ev.error.name) || "error"); };
+  rec.onstop = () => { seg.fin = now(); };
+  rec.start(TIMESLICE_MS);
+  logEvent("segmento iniciado", `${motivo}; formato ${seg.mime}`);
+}
+
+async function iniciar() {
+  const meta = { ejecutor: $("ejecutor").value.trim(), plataforma: $("plataforma").value, escenario: $("escenario").value,
+                 dispositivo: $("dispositivo").value.trim(), recuperacionAutomatica: $("autorec").checked };
+  if (!meta.plataforma || !meta.escenario) { alertaEstado("Elegir la plataforma y el escenario antes de iniciar."); return; }
+  try { localStorage.removeItem(LS_KEY); } catch (err) {}
+  $("recovered").classList.add("hidden");
+  S = { version: "1.0", estado: "grabando", meta, entorno: entorno(), inicio: now(), fin: null,
+        eventos: [], segmentos: [], ocultos: [], ocultoDesde: null,
+        ticks: 0, demoraMax: 0, demorasMayores: 0, ultimoTick: null,
+        huecosFragmentos: 0, fragmentosVacios: 0, interrupcion: false, recuperaciones: 0, recuperacionFallida: false };
+  $("log").textContent = "";
+  try {
+    await abrirSegmento("inicio");
+  } catch (err) {
+    logEvent("error al abrir el micrófono", err.name + ": " + err.message);
+    alertaEstado("No se pudo acceder al micrófono: " + err.name);
+    S.estado = "fallida"; persist(); return;
+  }
+  S.ultimoTick = now();
+  S.tickId = setInterval(tick, TICK_MS);
+  $("btnStart").disabled = true; $("btnStop").disabled = false;
+  ["btnJson", "btnCsv", "btnAudio"].forEach(id => $(id).disabled = true);
+  $("result").innerHTML = '<p class="sub">Captura en curso.</p>';
+  refrescar();
+}
+
+function tick() {
+  const t = now();
+  const d = (t - S.ultimoTick) / 1000 - TICK_MS / 1000;
+  S.ultimoTick = t; S.ticks++;
+  if (d > S.demoraMax) S.demoraMax = d;
+  if (d > GAP_S) { S.demorasMayores++; logEvent("demora del temporizador", d.toFixed(1) + " s"); }
+  refrescar();
+}
+
+function refrescar() {
+  if (!S) return;
+  const seg = S.segmentos[S.segmentos.length - 1];
+  const tr = S.stream && S.stream.getAudioTracks()[0];
+  const trs = tr ? `${tr.readyState}${tr.muted ? ", silenciada" : ""}` : "—";
+  $("status").textContent =
+    `Estado: ${S.estado}\nTranscurrido: ${fmt((now() - S.inicio) / 1000)}\n` +
+    `Segmentos: ${S.segmentos.length} · fragmentos del actual: ${seg ? seg.fragmentos.length : 0}\n` +
+    `Pista de audio: ${trs}\nDemora máxima del temporizador: ${S.demoraMax.toFixed(1)} s\n` +
+    `Formato: ${seg ? seg.mime : "—"}`;
+}
+function fmt(s) { s = Math.max(0, Math.round(s)); return `${Math.floor(s / 60)} min ${String(s % 60).padStart(2, "0")} s`; }
+function alertaEstado(msg) { $("status").textContent = msg; }
+
+// ---------- Visibilidad y ciclo de vida ----------
+document.addEventListener("visibilitychange", async () => {
+  if (!S || S.estado !== "grabando") return;
+  if (document.visibilityState === "hidden") {
+    S.ocultoDesde = now(); logEvent("página oculta");
+  } else {
+    if (S.ocultoDesde) { S.ocultos.push([S.ocultoDesde, now()]); S.ocultoDesde = null; }
+    logEvent("página visible");
+    await verificarYRecuperar();
+  }
+});
+window.addEventListener("pagehide", () => logEvent("pagehide"));
+window.addEventListener("pageshow", ev => logEvent("pageshow", ev.persisted ? "desde caché" : ""));
+document.addEventListener("freeze", () => logEvent("página congelada (freeze)"));
+document.addEventListener("resume", () => logEvent("página reanudada (resume)"));
+window.addEventListener("online", () => logEvent("conexión: en línea"));
+window.addEventListener("offline", () => logEvent("conexión: sin conexión"));
+
+async function verificarYRecuperar() {
+  const tr = S.stream && S.stream.getAudioTracks()[0];
+  const recOk = S.recorder && S.recorder.state === "recording";
+  const trOk = tr && tr.readyState === "live" && !tr.muted;
+  if (recOk && trOk) return;
+  S.interrupcion = true;
+  logEvent("captura interrumpida al volver", `grabador: ${S.recorder ? S.recorder.state : "—"}; pista: ${tr ? tr.readyState + (tr.muted ? ", silenciada" : "") : "—"}`);
+  if (!S.meta.recuperacionAutomatica) return;
+  try {
+    cerrarSegmento();
+    await abrirSegmento("recuperación");
+    S.recuperaciones++;
+    logEvent("recuperación exitosa");
+  } catch (err) {
+    S.recuperacionFallida = true;
+    logEvent("recuperación fallida", err.name + ": " + err.message);
+  }
+}
+
+function cerrarSegmento() {
+  try { if (S.recorder && S.recorder.state !== "inactive") S.recorder.stop(); } catch (err) {}
+  try { if (S.stream) S.stream.getTracks().forEach(t => t.stop()); } catch (err) {}
+  const seg = S.segmentos[S.segmentos.length - 1];
+  if (seg && !seg.fin) seg.fin = now();
+}
+
+// ---------- Finalización y análisis ----------
+async function finalizar() {
+  if (!S) return;
+  clearInterval(S.tickId);
+  const trFin = S.stream && S.stream.getAudioTracks()[0];
+  S.capturaActivaAlFinal = !!(S.recorder && S.recorder.state === "recording" && trFin && trFin.readyState === "live" && !trFin.muted);
+  if (S.ocultoDesde) { S.ocultos.push([S.ocultoDesde, now()]); S.ocultoDesde = null; }
+  await new Promise(res => {
+    if (S.recorder && S.recorder.state !== "inactive") { S.recorder.addEventListener("stop", () => setTimeout(res, 50), { once: true }); }
+    else res();
+    cerrarSegmento();
+  });
+  S.fin = now(); S.estado = "analizando"; logEvent("captura finalizada"); refrescar();
+  $("btnStop").disabled = true;
+  $("result").innerHTML = '<p class="sub">Analizando el audio…</p>';
+  for (const seg of S.segmentos) seg.analisis = await analizarSegmento(seg);
+  S.estado = "finalizada";
+  S.resumen = resumir();
+  persist();
+  try { localStorage.removeItem(LS_KEY); } catch (err) {}
+  mostrarResultado();
+  $("btnStart").disabled = false;
+  ["btnJson", "btnCsv", "btnAudio"].forEach(id => $(id).disabled = false);
+  refrescar();
+}
+
+async function analizarSegmento(seg) {
+  const reloj = (seg.fin - seg.inicio) / 1000;
+  const r = { duracionReloj: reloj, duracionAudio: null, audioFaltante: null, silencios: [], error: null };
+  if (!seg.fragmentos.length) { r.error = "sin fragmentos"; r.duracionAudio = 0; r.audioFaltante = reloj; return r; }
+  try {
+    const buf = await new Blob(seg.fragmentos, { type: seg.mime }).arrayBuffer();
+    const muestras = Math.max(1, Math.ceil((reloj + 30) * ANALYSIS_RATE));
+    const ctx = new OfflineAudioContext(1, muestras, ANALYSIS_RATE);
+    const audio = await new Promise((ok, mal) => {
+      const p = ctx.decodeAudioData(buf, ok, mal);
+      if (p && p.then) p.then(ok, mal);
+    });
+    r.duracionAudio = audio.duration;
+    r.audioFaltante = Math.max(0, reloj - audio.duration);
+    const x = audio.getChannelData(0), n = audio.sampleRate, ventanas = [];
+    for (let i = 0; i + n <= x.length; i += n) {
+      let s = 0; for (let j = i; j < i + n; j++) s += x[j] * x[j];
+      ventanas.push(Math.sqrt(s / n));
+    }
+    const ord = ventanas.slice().sort((a, b) => a - b);
+    // Referencia: percentil 90 del RMS, para que un silencio que ocupe la mayor parte
+    // de la grabación no desplace el umbral.
+    const p90 = ord.length ? ord[Math.floor(ord.length * 0.9)] : 0;
+    if (p90 < 0.005) r.error = "no se detectó la señal de referencia; el análisis de silencios no es válido";
+    const umbral = p90 * SILENCE_RATIO;
+    let ini = null;
+    for (let k = 0; k <= ventanas.length; k++) {
+      const sil = k < ventanas.length && ventanas[k] < umbral;
+      if (sil && ini === null) ini = k;
+      if (!sil && ini !== null) {
+        if (k - ini >= GAP_S) r.silencios.push({ desde: ini, hasta: k, duracion: k - ini, horaAprox: iso(seg.inicio + ini * 1000) });
+        ini = null;
+      }
+    }
+    r.rmsReferencia = p90;
+  } catch (err) {
+    r.error = "no se pudo decodificar: " + (err && err.name ? err.name : err) + ". Escuchar el audio descargado.";
+  }
+  return r;
+}
+
+function resumir() {
+  const total = (S.fin - S.inicio) / 1000;
+  const oculto = S.ocultos.reduce((a, [d, h]) => a + (h - d) / 1000, 0);
+  // Audio faltante: entre segmentos (tiempo sin grabador) + dentro de cada segmento
+  let faltante = 0, silencios = 0, silMax = 0, errores = [];
+  S.segmentos.forEach((seg, i) => {
+    const a = seg.analisis || {};
+    if (a.audioFaltante != null) faltante += a.audioFaltante;
+    if (a.error) errores.push(`segmento ${i + 1}: ${a.error}`);
+    (a.silencios || []).forEach(s => { silencios++; silMax = Math.max(silMax, s.duracion); });
+    if (i > 0) faltante += (seg.inicio - S.segmentos[i - 1].fin) / 1000;
+  });
+  const huboProblema = faltante > GAP_S || silencios > 0;
+  const detectada = S.interrupcion ? "Sí" : "No hubo";
+  const recup = !S.interrupcion ? "No aplica"
+    : (((S.recuperaciones > 0 && !S.recuperacionFallida) || S.capturaActivaAlFinal) ? "Sí" : "No");
+  let res;
+  if (!huboProblema && !S.interrupcion) res = "Cumple";
+  else if (S.interrupcion && recup === "Sí") res = "Interrumpida, detectada y recuperada";
+  else res = "No cumple";
+  return { duracionTotal: total, tiempoOculto: oculto, audioFaltante: faltante, silencios, silencioMax: silMax,
+           demoraMax: S.demoraMax, interrupcionDetectada: detectada, recuperacion: recup,
+           sesionPerdida: "No", resultadoPreliminar: res, temporizador: S.demoraMax > GAP_S ? "Degradado" : "OK",
+           erroresAnalisis: errores };
+}
+
+function mostrarResultado() {
+  const r = S.resumen;
+  const cls = r.resultadoPreliminar === "Cumple" ? "ok" : (r.resultadoPreliminar === "No cumple" ? "bad" : "warn");
+  const filas = [
+    ["Plataforma", S.meta.plataforma], ["Escenario", S.meta.escenario],
+    ["Duración total (s)", r.duracionTotal.toFixed(0)], ["Tiempo oculto (s)", r.tiempoOculto.toFixed(0)],
+    ["Audio faltante (s)", r.audioFaltante.toFixed(1)], ["Silencios ≥ 2 s (cantidad)", r.silencios],
+    ["Silencio máximo (s)", r.silencioMax], ["Demora máxima del temporizador (s)", r.demoraMax.toFixed(1)],
+    ["Interrupción detectada", r.interrupcionDetectada], ["Recuperación", r.recuperacion],
+    ["Sesión perdida", r.sesionPerdida], ["Segmentos de grabación", S.segmentos.length],
+    ["Temporizador", r.temporizador],
+    ["Resultado preliminar", `<span class="${cls}">${r.resultadoPreliminar}</span>`]
+  ];
+  let html = "<table>" + filas.map(([k, v]) => `<tr><th>${k}</th><td>${v}</td></tr>`).join("") + "</table>";
+  if (r.erroresAnalisis.length) html += `<p class="warn">Análisis incompleto: ${r.erroresAnalisis.join("; ")}</p>`;
+  html += '<p class="sub">El resultado definitivo lo calcula la planilla. Los silencios solo son válidos si la señal de referencia sonó durante toda la prueba.</p>';
+  $("result").innerHTML = html;
+}
+
+// ---------- Descargas ----------
+function download(nombre, contenido, tipo) {
+  const blob = contenido instanceof Blob ? contenido : new Blob([contenido], { type: tipo });
+  const a = document.createElement("a");
+  a.href = URL.createObjectURL(blob); a.download = nombre;
+  document.body.appendChild(a); a.click(); a.remove();
+  setTimeout(() => URL.revokeObjectURL(a.href), 5000);
+}
+function nombreBase() {
+  const p = (S.meta.plataforma || "").split(" ")[0], e = (S.meta.escenario || "").split(" ")[0];
+  return `pdc-${p}-${e}-${new Date(S.inicio).toISOString().replace(/[:.]/g, "-")}`;
+}
+function exportable() {
+  return Object.assign({}, S, {
+    stream: undefined, recorder: undefined, tickId: undefined,
+    segmentos: S.segmentos.map(s => ({ inicio: iso(s.inicio), fin: s.fin ? iso(s.fin) : null, mime: s.mime, fragmentos: s.fragmentos.length, bytes: s.bytes, analisis: s.analisis })),
+    ocultos: S.ocultos.map(([d, h]) => ({ desde: iso(d), hasta: iso(h), segundos: (h - d) / 1000 })),
+    eventos: S.eventos.map(e => Object.assign({}, e, { t: iso(e.t) })),
+    inicio: iso(S.inicio), fin: S.fin ? iso(S.fin) : null
+  });
+}
+$("btnJson").onclick = () => download(nombreBase() + ".json", JSON.stringify(exportable(), null, 2), "application/json");
+$("btnCsv").onclick = () => {
+  const esc = v => `"${String(v).replace(/"/g, '""')}"`;
+  const csv = ["hora;tipo;detalle;visibilidad"].concat(S.eventos.map(e => [iso(e.t), e.tipo, e.detalle, e.visible].map(esc).join(";"))).join("\n");
+  download(nombreBase() + "-eventos.csv", "﻿" + csv, "text/csv");
+};
+$("btnAudio").onclick = () => {
+  S.segmentos.forEach((seg, i) => {
+    const ext = seg.mime.includes("mp4") ? "m4a" : (seg.mime.includes("ogg") ? "ogg" : "webm");
+    setTimeout(() => download(`${nombreBase()}-segmento${i + 1}.${ext}`, new Blob(seg.fragmentos, { type: seg.mime })), i * 600);
+  });
+};
+
+// ---------- Señal de referencia (se emite desde OTRO dispositivo) ----------
+$("btnRef").onclick = async () => {
+  if (refCtx) { await refCtx.close(); refCtx = null; $("btnRef").textContent = "Emitir señal de referencia"; return; }
+  const AC = window.AudioContext || window.webkitAudioContext;
+  refCtx = new AC();
+  const sr = refCtx.sampleRate, buf = refCtx.createBuffer(1, sr * 2, sr), d = buf.getChannelData(0);
+  // Patrón de 2 s: tono de 600 Hz de 0,0 a 0,4 s y de 900 Hz de 1,0 a 1,4 s (con rampas de 10 ms).
+  const tono = (f, ini) => { for (let i = 0; i < sr * 0.4; i++) { const t = i / sr, env = Math.min(1, t / 0.01, (0.4 - t) / 0.01); d[Math.floor(ini * sr) + i] = 0.5 * env * Math.sin(2 * Math.PI * f * t); } };
+  tono(600, 0); tono(900, 1.0);
+  const src = refCtx.createBufferSource(); src.buffer = buf; src.loop = true;
+  src.connect(refCtx.destination); src.start();
+  $("btnRef").textContent = "Detener señal de referencia";
+};
+
+$("btnStart").onclick = iniciar;
+$("btnStop").onclick = finalizar;
+
+if (!window.isSecureContext) alertaEstado("La página no está en un contexto seguro (HTTPS): el navegador no permitirá usar el micrófono.");
+else if (typeof MediaRecorder === "undefined") alertaEstado("Este navegador no ofrece MediaRecorder: registrar la plataforma como sin soporte.");
+</script>
+</body>
+</html>
