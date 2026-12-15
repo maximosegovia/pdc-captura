@@ -62,6 +62,7 @@
         <option>E4 · Ventana minimizada u otro escritorio</option>
         <option>E5 · Llamada entrante</option>
         <option>E6 · Duración prolongada (25 min)</option>
+        <option>E7 · Pausa con la pantalla apagada</option>
       </select></div>
   </div>
   <label for="dispositivo">Dispositivo, sistema operativo y versión del navegador</label>
@@ -71,6 +72,7 @@
 
 <div>
   <button id="btnStart">Iniciar captura</button>
+  <button id="btnPause" class="sec" disabled>Pausar grabador</button>
   <button id="btnStop" disabled>Finalizar</button>
   <button id="btnRef" class="sec">Emitir señal de referencia</button>
 </div>
@@ -97,6 +99,7 @@ const TICK_MS = 1000;            // temporizador de control (aproximación a RF1
 const GAP_S = 2;                 // umbral de hueco / silencio / demora
 const SILENCE_RATIO = 0.15;      // ventana silenciosa: RMS < 15 % del percentil 90
 const ANALYSIS_RATE = 8000;      // frecuencia de muestreo para el análisis
+const PAUSE_ALIVE_S = 90;        // E7: mayor intervalo sin temporizador, durante la pausa oculta, para considerar activa la página
 const LS_KEY = "pdc-dd02-sesion";
 
 const $ = id => document.getElementById(id);
@@ -167,7 +170,7 @@ async function abrirSegmento(motivo) {
 
   rec.ondataavailable = ev => {
     const t = now();
-    if (seg.ultimo !== null) {
+    if (seg.ultimo !== null && !S.pausado) {
       const d = (t - seg.ultimo) / 1000;
       if (d > GAP_S) { S.huecosFragmentos++; logEvent("hueco entre fragmentos", d.toFixed(1) + " s"); }
     }
@@ -190,7 +193,8 @@ async function iniciar() {
   S = { version: "1.0", estado: "grabando", meta, entorno: entorno(), inicio: now(), fin: null,
         eventos: [], segmentos: [], ocultos: [], ocultoDesde: null,
         ticks: 0, demoraMax: 0, demorasMayores: 0, ultimoTick: null,
-        huecosFragmentos: 0, fragmentosVacios: 0, interrupcion: false, recuperaciones: 0, recuperacionFallida: false };
+        huecosFragmentos: 0, fragmentosVacios: 0, interrupcion: false, recuperaciones: 0, recuperacionFallida: false,
+        pausado: false, pausas: [], pausaDesde: null, pausaOculta: false, pausaOcultaVista: false, pausaMaxHueco: 0, freezeEnPausa: false };
   $("log").textContent = "";
   try {
     await abrirSegmento("inicio");
@@ -201,7 +205,7 @@ async function iniciar() {
   }
   S.ultimoTick = now();
   S.tickId = setInterval(tick, TICK_MS);
-  $("btnStart").disabled = true; $("btnStop").disabled = false;
+  $("btnStart").disabled = true; $("btnStop").disabled = false; $("btnPause").disabled = false; $("btnPause").textContent = "Pausar grabador";
   ["btnJson", "btnCsv", "btnAudio"].forEach(id => $(id).disabled = true);
   $("result").innerHTML = '<p class="sub">Captura en curso.</p>';
   refrescar();
@@ -211,6 +215,10 @@ function tick() {
   const t = now();
   const d = (t - S.ultimoTick) / 1000 - TICK_MS / 1000;
   S.ultimoTick = t; S.ticks++;
+  if (S.pausaOculta) {
+    if (d + TICK_MS / 1000 > S.pausaMaxHueco) S.pausaMaxHueco = d + TICK_MS / 1000;
+    if (document.visibilityState !== "hidden") S.pausaOculta = false;
+  }
   if (d > S.demoraMax) S.demoraMax = d;
   if (d > GAP_S) { S.demorasMayores++; logEvent("demora del temporizador", d.toFixed(1) + " s"); }
   refrescar();
@@ -222,7 +230,7 @@ function refrescar() {
   const tr = S.stream && S.stream.getAudioTracks()[0];
   const trs = tr ? `${tr.readyState}${tr.muted ? ", silenciada" : ""}` : "—";
   $("status").textContent =
-    `Estado: ${S.estado}\nTranscurrido: ${fmt((now() - S.inicio) / 1000)}\n` +
+    `Estado: ${S.estado}${S.pausado ? " (grabador en pausa)" : ""}\nTranscurrido: ${fmt((now() - S.inicio) / 1000)}\n` +
     `Segmentos: ${S.segmentos.length} · fragmentos del actual: ${seg ? seg.fragmentos.length : 0}\n` +
     `Pista de audio: ${trs}\nDemora máxima del temporizador: ${S.demoraMax.toFixed(1)} s\n` +
     `Formato: ${seg ? seg.mime : "—"}`;
@@ -235,6 +243,7 @@ document.addEventListener("visibilitychange", async () => {
   if (!S || S.estado !== "grabando") return;
   if (document.visibilityState === "hidden") {
     S.ocultoDesde = now(); logEvent("página oculta");
+    if (S.pausado) { S.pausaOculta = true; S.pausaOcultaVista = true; }
   } else {
     if (S.ocultoDesde) { S.ocultos.push([S.ocultoDesde, now()]); S.ocultoDesde = null; }
     logEvent("página visible");
@@ -243,14 +252,14 @@ document.addEventListener("visibilitychange", async () => {
 });
 window.addEventListener("pagehide", () => logEvent("pagehide"));
 window.addEventListener("pageshow", ev => logEvent("pageshow", ev.persisted ? "desde caché" : ""));
-document.addEventListener("freeze", () => logEvent("página congelada (freeze)"));
+document.addEventListener("freeze", () => { if (S && S.pausado) S.freezeEnPausa = true; logEvent("página congelada (freeze)"); });
 document.addEventListener("resume", () => logEvent("página reanudada (resume)"));
 window.addEventListener("online", () => logEvent("conexión: en línea"));
 window.addEventListener("offline", () => logEvent("conexión: sin conexión"));
 
 async function verificarYRecuperar() {
   const tr = S.stream && S.stream.getAudioTracks()[0];
-  const recOk = S.recorder && S.recorder.state === "recording";
+  const recOk = S.recorder && (S.recorder.state === "recording" || (S.pausado && S.recorder.state === "paused"));
   const trOk = tr && tr.readyState === "live" && !tr.muted;
   if (recOk && trOk) return;
   S.interrupcion = true;
@@ -274,6 +283,25 @@ function cerrarSegmento() {
   if (seg && !seg.fin) seg.fin = now();
 }
 
+// ---------- Pausa del grabador (E7): se pausa el grabador sin detener la pista ----------
+function alternarPausa() {
+  if (!S || S.estado !== "grabando" || !S.recorder) return;
+  if (!S.pausado) {
+    try { S.recorder.pause(); } catch (err) { logEvent("error al pausar", err.name); return; }
+    S.pausado = true; S.pausaDesde = now();
+    $("btnPause").textContent = "Reanudar grabador";
+    logEvent("grabador en pausa (la pista sigue activa)");
+  } else {
+    try { S.recorder.resume(); } catch (err) { logEvent("error al reanudar", err.name); return; }
+    S.pausas.push([S.pausaDesde, now()]); S.pausaDesde = null; S.pausado = false; S.pausaOculta = false;
+    const seg = S.segmentos[S.segmentos.length - 1]; if (seg) seg.ultimo = now();
+    $("btnPause").textContent = "Pausar grabador";
+    logEvent("grabador reanudado");
+  }
+  refrescar();
+}
+$("btnPause").onclick = alternarPausa;
+
 // ---------- Finalización y análisis ----------
 async function finalizar() {
   if (!S) return;
@@ -281,6 +309,8 @@ async function finalizar() {
   const trFin = S.stream && S.stream.getAudioTracks()[0];
   S.capturaActivaAlFinal = !!(S.recorder && S.recorder.state === "recording" && trFin && trFin.readyState === "live" && !trFin.muted);
   if (S.ocultoDesde) { S.ocultos.push([S.ocultoDesde, now()]); S.ocultoDesde = null; }
+  if (S.pausado) { S.pausas.push([S.pausaDesde, now()]); S.pausado = false; S.pausaDesde = null; logEvent("captura finalizada con el grabador en pausa"); }
+  $("btnPause").disabled = true;
   await new Promise(res => {
     if (S.recorder && S.recorder.state !== "inactive") { S.recorder.addEventListener("stop", () => setTimeout(res, 50), { once: true }); }
     else res();
@@ -301,7 +331,8 @@ async function finalizar() {
 }
 
 async function analizarSegmento(seg) {
-  const reloj = (seg.fin - seg.inicio) / 1000;
+  const enPausa = S.pausas.reduce((a, [d, h]) => a + Math.max(0, Math.min(h, seg.fin) - Math.max(d, seg.inicio)) / 1000, 0);
+  const reloj = (seg.fin - seg.inicio) / 1000 - enPausa;
   const r = { duracionReloj: reloj, duracionAudio: null, audioFaltante: null, silencios: [], error: null };
   if (!seg.fragmentos.length) { r.error = "sin fragmentos"; r.duracionAudio = 0; r.audioFaltante = reloj; return r; }
   try {
@@ -361,7 +392,13 @@ function resumir() {
   if (!huboProblema && !S.interrupcion) res = "Cumple";
   else if (S.interrupcion && recup === "Sí") res = "Interrumpida, detectada y recuperada";
   else res = "No cumple";
-  return { duracionTotal: total, tiempoOculto: oculto, audioFaltante: faltante, silencios, silencioMax: silMax,
+  let paginaActivaPausa = "No aplica";
+  if (S.pausas.length) {
+    if (!S.pausaOcultaVista) paginaActivaPausa = "Sin período oculto";
+    else paginaActivaPausa = (!S.freezeEnPausa && S.pausaMaxHueco < PAUSE_ALIVE_S) ? "Sí" : "No";
+  }
+  const tiempoEnPausa = S.pausas.reduce((a, [d, h]) => a + (h - d) / 1000, 0);
+  return { duracionTotal: total, tiempoOculto: oculto, tiempoEnPausa, paginaActivaPausa, pausaMaxHueco: S.pausaMaxHueco, freezeEnPausa: S.freezeEnPausa, audioFaltante: faltante, silencios, silencioMax: silMax,
            demoraMax: S.demoraMax, interrupcionDetectada: detectada, recuperacion: recup,
            sesionPerdida: "No", resultadoPreliminar: res, temporizador: S.demoraMax > GAP_S ? "Degradado" : "OK",
            erroresAnalisis: errores };
@@ -378,6 +415,8 @@ function mostrarResultado() {
     ["Interrupción detectada", r.interrupcionDetectada], ["Recuperación", r.recuperacion],
     ["Sesión perdida", r.sesionPerdida], ["Segmentos de grabación", S.segmentos.length],
     ["Temporizador", r.temporizador],
+    ["Tiempo con el grabador en pausa (s)", r.tiempoEnPausa.toFixed(0)],
+    ["Página activa durante la pausa (E7)", r.paginaActivaPausa + (S.pausas.length ? ` (mayor intervalo sin temporizador en la pausa oculta: ${r.pausaMaxHueco.toFixed(0)} s)` : "")],
     ["Resultado preliminar", `<span class="${cls}">${r.resultadoPreliminar}</span>`]
   ];
   let html = "<table>" + filas.map(([k, v]) => `<tr><th>${k}</th><td>${v}</td></tr>`).join("") + "</table>";
@@ -403,6 +442,7 @@ function exportable() {
     stream: undefined, recorder: undefined, tickId: undefined,
     segmentos: S.segmentos.map(s => ({ inicio: iso(s.inicio), fin: s.fin ? iso(s.fin) : null, mime: s.mime, fragmentos: s.fragmentos.length, bytes: s.bytes, analisis: s.analisis })),
     ocultos: S.ocultos.map(([d, h]) => ({ desde: iso(d), hasta: iso(h), segundos: (h - d) / 1000 })),
+    pausas: S.pausas.map(([d, h]) => ({ desde: iso(d), hasta: iso(h), segundos: (h - d) / 1000 })),
     eventos: S.eventos.map(e => Object.assign({}, e, { t: iso(e.t) })),
     inicio: iso(S.inicio), fin: S.fin ? iso(S.fin) : null
   });
