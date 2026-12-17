@@ -1,0 +1,190 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>PdC DD02 · Guía y emisor (iPhone)</title>
+<style>
+  * { box-sizing:border-box; }
+  :root { --fg:#1d2733; --muted:#5b6b7c; --line:#d5dde6; --ok:#2e7d32; --warn:#b26a00; --accent:#24466e; }
+  body { font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; color:var(--fg); max-width:720px; margin:0 auto; padding:14px; line-height:1.4; }
+  h1 { font-size:1.25rem; margin:0 0 4px; } h2 { font-size:1.05rem; margin:18px 0 6px; }
+  .sub { color:var(--muted); font-size:.9rem; }
+  a.prueba { display:block; border:1px solid var(--line); border-radius:8px; padding:10px; margin:6px 0; color:inherit; text-decoration:none; }
+  a.prueba b { color:var(--accent); }
+  .caja { border:1px solid var(--line); border-radius:8px; padding:10px; margin:8px 0; }
+  .aviso { border-color:var(--warn); background:#fff6e5; }
+  button { font-size:1.05rem; padding:12px 18px; border-radius:8px; border:0; background:var(--accent); color:#fff; margin:4px 4px 4px 0; }
+  button.sec { background:#e8eef5; color:var(--fg); }
+  #qr img { width:220px; height:220px; image-rendering:pixelated; }
+  code { background:#eef2f6; padding:2px 4px; border-radius:4px; word-break:break-all; }
+  #paso { font-size:1.5rem; font-weight:600; margin:10px 0; }
+  #reloj { font-size:3.2rem; font-variant-numeric:tabular-nums; font-weight:700; color:var(--accent); }
+  #total { color:var(--muted); }
+  ol li { margin:4px 0; }
+  .hidden { display:none; }
+</style>
+</head>
+<body>
+<h1>Prueba de concepto DD02 · Guía para el iPhone</h1>
+<p class="sub">Esta página se abre en el <b>Android</b>. Emite la señal de referencia y te avisa en voz alta qué hacer y cuándo. La prueba en sí corre en el iPhone (<code>index.html</code>, sin cambios en la medición).</p>
+<div id="menu"></div>
+<div id="prueba" class="hidden"></div>
+
+<script src="qrcode.js"></script>
+<script>
+"use strict";
+const $ = id => document.getElementById(id);
+const BASE = new URL("./", location.href).href;           // .../pdc-captura/
+const OCULTO = 190;                                         // protocolo: 180 s oculto + margen para hacer la acción
+const VIS = 30;                                             // protocolo: 30 s visibles antes y después
+
+// Pasos: d = segundos (null = espera a que toques «Listo, seguir»), voz = lo que se dice, txt = lo que se muestra
+const inicio = nav => ({ d: null, voz: `Tocá Iniciar captura en el iPhone y permití el micrófono. Después tocá Listo en este celular.`,
+                         txt: `En el iPhone (${nav}): «Iniciar captura» → «Permitir». Después tocá «Listo, seguir» acá.` });
+const visible = { d: VIS, voz: "Empieza. Treinta segundos con la página a la vista. No toques nada.", txt: "Página de prueba a la vista. No toques nada." };
+const finalizar = { d: 0, voz: "Tocá Finalizar en el iPhone. Esperá el resultado y sacale una foto.", txt: "Tocá «Finalizar» en el iPhone. Cuando aparezca el Resultado, sacale foto con este celular (toda la tabla y los Eventos)." };
+const volver = (txt, voz) => ({ d: VIS, voz: voz + " Treinta segundos a la vista.", txt: txt + " Después, 30 s sin tocar nada." });
+
+function pasos(e, nav) {
+  const app = nav === "Chrome" ? "Chrome" : "Safari";
+  const L = [inicio(nav), visible];
+  if (e === "senal") { L.splice(1, 1, { d: 25, voz: "Veinticinco segundos con la página a la vista.", txt: "Página a la vista 25 s." }); }
+  if (e === "E1") L.push({ d: OCULTO, voz: "Bloqueá el iPhone con el botón de encendido.", txt: "Bloqueá el iPhone (botón lateral). Queda bloqueado 3 min." },
+                         volver("Desbloqueá el iPhone y volvé a la página de prueba.", "Desbloqueá el iPhone y volvé a la página de prueba."));
+  if (e === "E6") L.push({ d: 1390, voz: "Bloqueá el iPhone con el botón de encendido. Son veintitrés minutos.", txt: "Bloqueá el iPhone. Queda bloqueado 23 min. Dejá el Android apoyado y con la pantalla prendida." },
+                         volver("Desbloqueá el iPhone y volvé a la página de prueba.", "Desbloqueá el iPhone y volvé a la página de prueba."));
+  if (e === "E2") L.push({ d: OCULTO, voz: "Salí a la pantalla de inicio y abrí la Calculadora. Usala un poco.", txt: "Deslizá desde abajo (inicio) y abrí la Calculadora u otra app. 3 min fuera de " + app + "." },
+                         volver(`Volvé a ${app}, a la página de prueba.`, `Volvé a ${app}, a la página de prueba.`));
+  if (e === "E3") L.push({ d: OCULTO, voz: "Abrí una pestaña nueva y entrá a example punto org. No cierres la de la prueba.", txt: "Botón de pestañas (dos cuadraditos) → «+» → escribí example.org. NO navegues en la pestaña de la prueba ni la cierres. 3 min en la otra pestaña." },
+                         volver("Volvé a la pestaña de la prueba (botón de pestañas → tocá la de la prueba).", "Volvé a la pestaña de la prueba."));
+  if (e === "E7") L.push({ d: OCULTO, voz: "Tocá Pausar grabador y enseguida bloqueá el iPhone.", txt: "Tocá «Pausar grabador» y bloqueá el iPhone. Queda bloqueado 3 min." },
+                         { d: 6, voz: "Desbloqueá el iPhone y volvé a la página. No reanudes todavía.", txt: "Desbloqueá y volvé a la página. Esperá: todavía NO toques «Reanudar»." },
+                         volver("Tocá «Reanudar grabador».", "Tocá Reanudar grabador."));
+  if (e === "E5") L.push({ d: null, voz: "Que llamen al iPhone ahora. Atendé, hablá unos treinta segundos y cortá. Después tocá Listo en este celular.", txt: "Que otra persona llame al iPhone. Atendé, hablá ~30 s (mirá el reloj de acá) y cortá. Después tocá «Listo, seguir»." },
+                         volver("Volvé a la página de prueba y apoyá otra vez el Android sobre el micrófono.", "Volvé a la página de prueba y apoyá el Android sobre el micrófono."));
+  L.push(finalizar);
+  return L;
+}
+
+const PRUEBAS = [
+  { id: "senal", tit: "0 · Prueba de la señal", p: "P1", e: "E1", x: "Maxi (prueba de señal, fuera de la matriz)", nav: "Safari", min: 1,
+    nota: "Fuera de la matriz. Sirve para confirmar que el iPhone escucha bien al Android: si el Resultado dice «no se detectó la señal de referencia», acercá más el Android o subí el volumen y repetí esta." },
+  { id: "P1-E3", tit: "1 · P1 E3 · Otra pestaña (Safari)", p: "P1", e: "E3", nav: "Safari", min: 4.5, nota: "No se ejecutó el 16/12 (error de operación)." },
+  { id: "P1-E5", tit: "2 · P1 E5 · Llamada entrante (Safari)", p: "P1", e: "E5", nav: "Safari", min: 3, nota: "Repetición por el punto 9.4 (el 16/12 dio «No cumple»). Hace falta OTRA persona que llame al iPhone: el Android está emitiendo." },
+  { id: "P1-E7", tit: "3 · P1 E7 · Pausa con la pantalla apagada (Safari)", p: "P1", e: "E7", nav: "Safari", min: 4.5, nota: "Repetición (el 16/12 dio «Interrumpida»)." },
+  { id: "P1-E1", tit: "4 · P1 E1 · Pantalla apagada, 3 min (Safari)", p: "P1", e: "E1", nav: "Safari", min: 4.5, nota: "Confirma con los 3 min del protocolo (el 16/12 fueron 90 s)." },
+  { id: "P1-E2", tit: "5 · P1 E2 · Otra aplicación, 3 min (Safari)", p: "P1", e: "E2", nav: "Safari", min: 4.5, nota: "Confirma con los 3 min del protocolo (el 16/12 fueron 90 s)." },
+  { id: "P1-E6", tit: "6 · P1 E6 · Duración prolongada, 25 min (Safari)", p: "P1", e: "E6", nav: "Safari", min: 25.5, nota: "La más larga: dejala para el final o para cuando tengas el iPhone media hora quieto." },
+  { id: "N1-E1", tit: "7 · N1 E1 · Pantalla apagada, 3 min (Chrome) · opcional", p: "N1", e: "E1", nav: "Chrome", min: 4.5, nota: "Opcional: confirma con 3 min (el 16/12 dio «Cumple» con 90 s)." },
+  { id: "N1-E2", tit: "8 · N1 E2 · Otra aplicación, 3 min (Chrome) · opcional", p: "N1", e: "E2", nav: "Chrome", min: 4.5, nota: "Opcional: confirma con 3 min (el 16/12 dio «Cumple» con 90 s)." },
+];
+const urlPrueba = t => `${BASE}?p=${t.p}&e=${t.e}&x=${encodeURIComponent(t.x || "Maxi")}`;
+
+// ---------- Menú ----------
+function menu() {
+  let h = `<div class="caja aviso"><b>Antes de empezar (una sola vez)</b><ol>
+    <li>iPhone: <b>Modo de bajo consumo apagado</b> (Ajustes › Batería) y <b>sin cargar</b>.</li>
+    <li>iPhone: Ajustes › Pantalla y brillo › <b>Bloqueo automático: 2 min o más</b> (anotá cómo estaba para dejarlo igual al final).</li>
+    <li>Anotá el <b>Nombre del modelo</b> y la <b>Versión de iOS</b> (Ajustes › General › Información). No hace falta el nombre del equipo.</li>
+    <li>Android: volumen multimedia al máximo. Lo vas a apoyar con el parlante sobre los <b>agujeritos de abajo a la izquierda</b> del iPhone.</li>
+    <li>Empezá por la <b>0 · Prueba de la señal</b>.</li></ol></div>
+    <h2>Pruebas (en este orden)</h2>`;
+  for (const t of PRUEBAS) h += `<a class="prueba" href="?t=${t.id}"><b>${t.tit}</b> <span class="sub">· unos ${String(t.min).replace(".", ",")} min</span><br><span class="sub">${t.nota}</span></a>`;
+  h += `<h2>Al terminar</h2><ol><li>Volvé a dejar el Bloqueo automático como estaba.</li><li>Cerrá las pestañas de la prueba en el iPhone.</li><li>Pasale las fotos de los resultados a Claude.</li></ol>`;
+  $("menu").innerHTML = h;
+}
+
+// ---------- Una prueba ----------
+let ctx = null, lock = null, timer = null, idx = -1, L = [], fin = 0, t0 = 0, manualDesde = 0, corrida = 0;
+
+function hablar(txt) {
+  try {
+    if (!window.speechSynthesis) return;
+    speechSynthesis.cancel();
+    const u = new SpeechSynthesisUtterance(txt); u.lang = "es-AR"; u.rate = 1;
+    const v = speechSynthesis.getVoices().find(v => v.lang && v.lang.toLowerCase().startsWith("es"));
+    if (v) u.voice = v;
+    speechSynthesis.speak(u);
+  } catch (err) {}
+}
+async function senal(on) {
+  if (!on) { if (ctx) { await ctx.close(); ctx = null; } return; }
+  if (ctx) return;
+  const AC = window.AudioContext || window.webkitAudioContext;
+  ctx = new AC();
+  // Mismo patrón que index.html: 2 s, tono de 600 Hz de 0,0 a 0,4 s y de 900 Hz de 1,0 a 1,4 s (rampas de 10 ms), en bucle.
+  const sr = ctx.sampleRate, buf = ctx.createBuffer(1, sr * 2, sr), d = buf.getChannelData(0);
+  const tono = (f, ini) => { for (let i = 0; i < sr * 0.4; i++) { const t = i / sr, env = Math.min(1, t / 0.01, (0.4 - t) / 0.01); d[Math.floor(ini * sr) + i] = 0.5 * env * Math.sin(2 * Math.PI * f * t); } };
+  tono(600, 0); tono(900, 1.0);
+  const src = ctx.createBufferSource(); src.buffer = buf; src.loop = true; src.connect(ctx.destination); src.start();
+}
+async function pantallaPrendida() {
+  try { if ("wakeLock" in navigator) lock = await navigator.wakeLock.request("screen"); } catch (err) {}
+}
+document.addEventListener("visibilitychange", () => { if (document.visibilityState === "visible" && ctx) pantallaPrendida(); });
+
+const mmss = s => { s = Math.max(0, Math.ceil(s)); return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`; };
+
+function irA(i) {
+  idx = i; const p = L[i];
+  $("paso").textContent = `Paso ${i + 1} de ${L.length}: ${p.txt}`;
+  hablar(p.voz);
+  $("btnSeguir").classList.toggle("hidden", p.d !== null);
+  if (p.d === null) { manualDesde = Date.now(); fin = 0; }
+  else fin = Date.now() + p.d * 1000;
+  if (i === L.length - 1) { $("reloj").textContent = "FIN"; const c = corrida; setTimeout(() => { if (c === corrida && idx >= 0) terminar(false); }, 20000); }
+}
+function reloj() {
+  if (idx < 0 || idx >= L.length - 1) return;
+  const p = L[idx];
+  if (p.d === null) { $("reloj").textContent = "+" + mmss((Date.now() - manualDesde) / 1000); return; }
+  const r = (fin - Date.now()) / 1000;
+  $("reloj").textContent = mmss(r);
+  const resto = L.slice(idx + 1).reduce((a, q) => a + (q.d || 0), 0);
+  $("total").textContent = `Quedan unos ${mmss(r + resto)} en total`;
+  if (r <= 0) irA(idx + 1);
+}
+async function empezar() {
+  await senal(true); await pantallaPrendida();
+  $("btnEmpezar").classList.add("hidden"); $("btnCancelar").classList.remove("hidden");
+  corrida++; t0 = Date.now(); timer = setInterval(reloj, 250); irA(0);
+}
+async function terminar(cancelado) {
+  clearInterval(timer); timer = null; await senal(false);
+  try { if (lock) await lock.release(); } catch (err) {} lock = null;
+  if (cancelado) { if (window.speechSynthesis) speechSynthesis.cancel(); $("paso").textContent = "Cancelada. Para repetirla, recargá el iPhone con el enlace o el QR de arriba y tocá «Empezar» de nuevo."; $("reloj").textContent = "—"; }
+  else $("paso").textContent = "Listo. Sacale foto al Resultado del iPhone (y a Eventos). Después volvé al menú.";
+  $("total").textContent = "";
+  $("btnSeguir").classList.add("hidden"); $("btnCancelar").classList.add("hidden"); $("btnEmpezar").classList.remove("hidden");
+  $("btnEmpezar").textContent = "Empezar de nuevo"; idx = -1;
+}
+
+function prueba(t) {
+  L = pasos(t.id === "senal" ? "senal" : t.e, t.nav);
+  const u = urlPrueba(t);
+  const abrir = t.nav === "Chrome"
+    ? `En el iPhone abrí <b>Chrome</b>, tocá la barra de direcciones y escribí la dirección de abajo (o mantené apretado el ícono de Chrome → «Escanear código QR»).`
+    : `En el iPhone abrí la <b>Cámara</b>, apuntá al QR y tocá el enlace amarillo (se abre en Safari).`;
+  $("prueba").innerHTML = `<p><a href="./guia.html">← Menú</a></p><h2>${t.tit}</h2><p class="sub">${t.nota}</p>
+    <div class="caja"><b>1. Abrí la prueba en el iPhone</b><br>${abrir}
+      <div id="qr"></div><code>${u.replace(/^https:\/\//, "")}</code>
+      <p class="sub">Revisá que diga Plataforma <b>${t.p}</b> y Escenario <b>${t.e}</b>. En «Dispositivo» escribí el modelo y la versión de iOS (y de Chrome, si es Chrome). Si aparece «Sesión perdida», tocá «Descartar».</p></div>
+    <div class="caja"><b>2. Apoyá este Android</b> con el parlante sobre los agujeritos de abajo a la izquierda del iPhone, y tocá <b>Empezar</b>. Seguí lo que te dice la voz.</div>
+    <button id="btnEmpezar">Empezar</button> <button id="btnSeguir" class="hidden">Listo, seguir</button> <button id="btnCancelar" class="sec hidden">Cancelar</button>
+    <div id="paso"></div><div id="reloj">${mmss(L.reduce((a, q) => a + (q.d || 0), 0))}</div><div id="total"></div>
+    <h2>Pasos</h2><ol>${L.map(p => `<li>${p.txt}${p.d ? ` <span class="sub">(${mmss(p.d)})</span>` : ""}</li>`).join("")}</ol>`;
+  try { const q = qrcode(0, "M"); q.addData(u); q.make(); $("qr").innerHTML = q.createImgTag(6, 8, "QR de la prueba"); }
+  catch (err) { $("qr").textContent = "(no se pudo generar el QR: usá la dirección)"; }
+  $("btnEmpezar").onclick = empezar;
+  $("btnSeguir").onclick = () => { if (idx >= 0 && L[idx].d === null) irA(idx + 1); };
+  $("btnCancelar").onclick = () => terminar(true);
+  $("menu").classList.add("hidden"); $("prueba").classList.remove("hidden");
+}
+
+if (window.speechSynthesis) speechSynthesis.getVoices();   // precarga de voces
+const t = PRUEBAS.find(x => x.id === new URLSearchParams(location.search).get("t"));
+if (t) prueba(t); else menu();
+</script>
+</body>
+</html>

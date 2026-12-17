@@ -477,6 +477,14 @@ $("btnRef").onclick = async () => {
 $("btnStart").onclick = iniciar;
 $("btnStop").onclick = finalizar;
 
+// ---------- Preselección por URL (?p=P1&e=E3&x=Maxi): solo completa el formulario, no cambia la medición ----------
+(function preseleccionar() {
+  const q = new URLSearchParams(location.search);
+  const elegir = (id, cod) => { if (!cod) return; const o = Array.from($(id).options).find(o => o.value.split(" ")[0] === cod.toUpperCase()); if (o) $(id).value = o.value; };
+  elegir("plataforma", q.get("p")); elegir("escenario", q.get("e"));
+  if (q.get("x")) $("ejecutor").value = q.get("x");
+})();
+
 if (!window.isSecureContext) alertaEstado("La página no está en un contexto seguro (HTTPS): el navegador no permitirá usar el micrófono.");
 else if (typeof MediaRecorder === "undefined") alertaEstado("Este navegador no ofrece MediaRecorder: registrar la plataforma como sin soporte.");
 </script>
